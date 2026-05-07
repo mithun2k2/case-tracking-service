@@ -1,0 +1,81 @@
+server:
+  port: 4550  # HMCTS standard port
+
+management:
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true  # exposes /health/liveness and /health/readiness for K8s
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health, info, metrics, prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+spring:
+  application:
+    name: case-tracking-service
+
+  # Database — connection string injected from Azure Key Vault via K8s Secret
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:casetracking}
+    username: ${POSTGRES_USER:casetracking}
+    password: ${POSTGRES_PASSWORD:casetracking}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+
+  jpa:
+    hibernate:
+      ddl-auto: validate  # NEVER create/update in production — Flyway handles this
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        default_schema: public
+
+  # Flyway DB migrations — run automatically on startup
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+
+  # Redis — injected from Azure Key Vault
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+      timeout: 2000ms
+
+  cache:
+    type: redis
+    redis:
+      time-to-live: 600000  # 10 minutes
+
+  # Security — OIDC issuer URI from Azure AD (injected by APIM/K8s)
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${IDAM_OIDC_URL:http://localhost:5000/o}
+
+# OpenAPI / Swagger — auto-published to HMCTS API docs site by Jenkins
+springdoc:
+  api-docs:
+    path: /v2/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    uk.gov.hmcts: INFO
+    org.springframework.security: WARN
+    org.hibernate.SQL: WARN

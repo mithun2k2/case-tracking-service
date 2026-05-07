@@ -1,0 +1,66 @@
+version: '3.8'
+
+services:
+  case-tracking-service:
+    build: .
+    ports:
+      - "4550:4550"
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: casetracking
+      POSTGRES_USER: casetracking
+      POSTGRES_PASSWORD: casetracking
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      REDIS_SSL_ENABLED: "false"
+      # Disable JWT validation locally — use 'none' issuer
+      IDAM_OIDC_URL: http://localhost:5000/o
+      # Disable OAuth2 auto-config for local dev (remove for staging/prod)
+      SPRING_AUTOCONFIGURE_EXCLUDE: >
+        org.springframework.boot.autoconfigure.security.oauth2.resource.servlet.OAuth2ResourceServerAutoConfiguration
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - hmcts-local
+
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: casetracking
+      POSTGRES_USER: casetracking
+      POSTGRES_PASSWORD: casetracking
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U casetracking"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - hmcts-local
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - hmcts-local
+
+volumes:
+  postgres-data:
+
+networks:
+  hmcts-local:
+    driver: bridge

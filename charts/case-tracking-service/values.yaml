@@ -1,0 +1,57 @@
+java:
+  image: "hmctspublic.azurecr.io/reform/case-tracking-service:latest"
+  ingressHost: case-tracking-service.platform.hmcts.net
+  applicationPort: 4550
+
+  # K8s resource limits — prevents one noisy pod starving the nodepool
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 1024Mi
+
+  # K8s probes wired to Spring Actuator endpoints
+  livenessProbe:
+    httpGet:
+      path: /health/liveness
+      port: 4550
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    failureThreshold: 3
+
+  readinessProbe:
+    httpGet:
+      path: /health/readiness
+      port: 4550
+    initialDelaySeconds: 20
+    periodSeconds: 5
+    failureThreshold: 3
+
+  # Env vars injected into the pod — non-sensitive values
+  environment:
+    POSTGRES_HOST: "case-tracking-postgres.postgres.database.azure.com"
+    POSTGRES_DB: "casetracking"
+    REDIS_HOST: "case-tracking-redis.redis.cache.windows.net"
+    REDIS_SSL_ENABLED: "true"
+    IDAM_OIDC_URL: "https://idam-web-public.platform.hmcts.net/o"
+
+  # Secrets pulled from Azure Key Vault via CSI driver
+  # Values never stored in Git — referenced by Key Vault secret name
+  keyVaults:
+    "case-tracking":
+      secrets:
+        - name: postgres-password
+          alias: POSTGRES_PASSWORD
+        - name: postgres-user
+          alias: POSTGRES_USER
+        - name: redis-password
+          alias: REDIS_PASSWORD
+
+  # Pod Disruption Budget — ensures at least 1 pod always running during K8s node drain
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70

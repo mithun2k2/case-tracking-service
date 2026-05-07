@@ -1,0 +1,17 @@
+apiVersion: v2
+name: case-tracking-service
+description: HMCTS Case Tracking Service Helm chart
+type: application
+version: 0.1.0
+appVersion: "0.0.1"
+
+# HMCTS uses the chart-java base chart which provides:
+# - Kubernetes Deployment with resource limits
+# - Service + Ingress
+# - Pod Disruption Budget (high availability)
+# - Azure Key Vault CSI driver secret injection
+# - Liveness / readiness probe wiring to /health/liveness and /health/readiness
+dependencies:
+  - name: java
+    version: "4.x.x"
+    repository: "https://hmcts.github.io/chart-java/"

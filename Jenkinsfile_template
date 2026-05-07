@@ -1,0 +1,115 @@
+// Jenkinsfile — mirrors the HMCTS standard pipeline defined in cnp-jenkins-library
+// In real HMCTS repos this is a one-liner calling the shared library:
+//   @Library("Infrastructure") _
+//   withPipeline(type: 'java', product: 'reform', component: 'case-tracking-service') {}
+
+// This expanded version shows exactly what the library does under the hood.
+
+pipeline {
+    agent { label 'build-agent' }
+
+    environment {
+        APP_NAME = 'case-tracking-service'
+        ACR_NAME = 'hmctspublic'
+        IMAGE_TAG = "${env.GIT_COMMIT[0..7]}"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        stage('Build') {
+            steps {
+                sh './gradlew assemble --no-daemon'
+            }
+        }
+
+        stage('Unit Tests') {
+            steps {
+                sh './gradlew test --no-daemon'
+            }
+            post {
+                always {
+                    junit 'build/test-results/test/**/*.xml'
+                }
+            }
+        }
+
+        stage('Integration Tests') {
+            steps {
+                sh './gradlew integration --no-daemon'
+            }
+            post {
+                always {
+                    junit 'build/test-results/integrationTest/**/*.xml'
+                }
+            }
+        }
+
+        stage('Code Coverage') {
+            steps {
+                sh './gradlew jacocoTestReport jacocoTestCoverageVerification --no-daemon'
+            }
+            post {
+                always {
+                    publishHTML([
+                        reportDir: 'build/reports/jacoco/test/html',
+                        reportFiles: 'index.html',
+                        reportName: 'JaCoCo Coverage'
+                    ])
+                }
+            }
+        }
+
+        stage('OWASP Scan') {
+            steps {
+                sh './gradlew dependencyCheckAnalyze --no-daemon'
+            }
+        }
+
+        stage('Docker Build & Push') {
+            when { branch 'master' }
+            steps {
+                script {
+                    docker.withRegistry("https://${ACR_NAME}.azurecr.io", 'acr-credentials') {
+                        def image = docker.build(
+                            "${ACR_NAME}.azurecr.io/reform/${APP_NAME}:${IMAGE_TAG}")
+                        image.push()
+                        image.push('latest')
+                    }
+                }
+            }
+        }
+
+        stage('Deploy to AAT') {
+            when { branch 'master' }
+            steps {
+                sh """
+                    helm upgrade --install ${APP_NAME} \
+                        charts/${APP_NAME} \
+                        --set java.image=${ACR_NAME}.azurecr.io/reform/${APP_NAME}:${IMAGE_TAG} \
+                        --namespace reform \
+                        --wait
+                """
+            }
+        }
+
+        stage('Smoke Tests') {
+            when { branch 'master' }
+            steps {
+                sh './gradlew smoke --no-daemon'
+            }
+        }
+    }
+
+    post {
+        failure {
+            // In HMCTS: notifies #dts-builds Slack channel
+            echo "Build failed — notify team"
+        }
+        always {
+            cleanWs()
+        }
+    }
+}

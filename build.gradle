@@ -1,0 +1,153 @@
+plugins {
+    id 'java'
+    id 'application'
+    id 'org.springframework.boot' version '3.2.5'
+    id 'io.spring.dependency-management' version '1.1.4'
+    id 'org.owasp.dependencycheck' version '9.1.0'
+    id 'com.github.ben-manes.versions' version '0.51.0'
+    id 'jacoco'
+    id 'checkstyle'
+}
+
+group = 'uk.gov.hmcts.reform'
+version = '0.0.1'
+description = 'HMCTS Case Tracking Service'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+application {
+    mainClass = 'uk.gov.hmcts.reform.casetracking.Application'
+}
+
+repositories {
+    mavenCentral()
+}
+
+// Separate integration test source set — HMCTS standard
+sourceSets {
+    integrationTest {
+        java {
+            srcDir "$projectDir/src/integrationTest/java"
+        }
+        resources {
+            srcDir "$projectDir/src/integrationTest/resources"
+        }
+        compileClasspath += sourceSets.main.output + configurations.testRuntimeClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+configurations {
+    integrationTestImplementation.extendsFrom testImplementation
+    integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
+
+dependencies {
+    // Spring Boot core
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+
+    // Security — OAuth2 resource server (JWT validation)
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
+
+    // Database
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    implementation 'org.flywaydb:flyway-core'
+    runtimeOnly 'org.postgresql:postgresql'
+
+    // Redis caching
+    implementation 'org.springframework.boot:spring-boot-starter-data-redis'
+    implementation 'org.springframework.boot:spring-boot-starter-cache'
+
+    // Metrics — Micrometer (scraped by Dynatrace/Prometheus)
+    implementation 'io.micrometer:micrometer-registry-prometheus'
+
+    // API documentation — auto-published by HMCTS pipeline
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.5.0'
+
+    // Utilities
+    implementation 'org.apache.commons:commons-lang3:3.14.0'
+
+    // Test
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.springframework.security:spring-security-test'
+    testImplementation 'org.mockito:mockito-core'
+
+    // Integration tests — Testcontainers (spins up real Postgres + Redis in CI)
+    testImplementation 'org.testcontainers:junit-jupiter'
+    testImplementation 'org.testcontainers:postgresql'
+    testImplementation 'com.redis:testcontainers-redis:2.2.2'
+}
+
+// Run unit tests
+test {
+    useJUnitPlatform()
+    finalizedBy jacocoTestReport
+}
+
+// Run integration tests as separate task (mirrors HMCTS Jenkins pipeline)
+task integration(type: Test, description: 'Runs integration tests', group: 'Verification') {
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.integrationTest.runtimeClasspath
+    useJUnitPlatform()
+    shouldRunAfter test
+}
+
+check.dependsOn integration
+
+// JaCoCo code coverage — reported in CI
+jacoco {
+    toolVersion = '0.8.11'
+}
+
+jacocoTestReport {
+    executionData(test, integration)
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+jacocoTestCoverageVerification {
+    violationRules {
+        rule {
+            limit {
+                minimum = 0.80  // 80% minimum coverage — HMCTS standard
+            }
+        }
+    }
+}
+
+// Checkstyle — enforces Google Java Style
+checkstyle {
+    toolVersion = '10.14.2'
+    configFile = file('config/checkstyle/checkstyle.xml')
+}
+
+// OWASP CVE scanning — fails build on high severity
+dependencyCheck {
+    suppressionFile = 'config/owasp/suppressions.xml'
+    failBuildOnCVSS = 8
+    analyzers {
+        assemblyEnabled = false
+    }
+}
+
+// Show outdated dependencies with: ./gradlew dependencyUpdates
+tasks.named('dependencyUpdates').configure {
+    rejectVersionIf {
+        isNonStable(it.candidate.version) && !isNonStable(it.currentVersion)
+    }
+}
+
+def isNonStable = { String version ->
+    def stableKeyword = ['RELEASE', 'FINAL', 'GA'].any { it -> version.toUpperCase().contains(it) }
+    def regex = /^[0-9,.v-]+(-r)?$/
+    return !stableKeyword && !(version ==~ regex)
+}
